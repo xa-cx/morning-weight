@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b121d">
+  <meta name="referrer" content="no-referrer">
+  <title>晨起体重</title>
+  <link rel="icon" href="scale.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="touch.png">
+  <link rel="stylesheet" href="weight.css">
+  <script src="weight.js" defer></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="defs" aria-hidden="true">
+    <symbol id="back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4M8 15h2m4 0h2"/></symbol>
+    <symbol id="scale" viewBox="0 0 24 24"><rect x="2.5" y="2.5" width="19" height="19" rx="5"/><path d="M6 9q6-5 12 0l-3 4q-3-2-6 0Zm6 2 1-3M7 17h1m8 0h1"/></symbol>
+    <symbol id="trend" viewBox="0 0 24 24"><path d="M3 4v16h18M6 14l5-5 4 3 6-7"/></symbol>
+    <symbol id="history" viewBox="0 0 24 24"><path d="M4 5v5h5M4 10a8.5 8.5 0 1 1 1 7M12 7v5l3 2"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="pen" viewBox="0 0 24 24"><path d="m5 15 11-11q1-1 2 0l2 2q1 1 0 2L9 19l-5 1Zm9-9 4 4"/></symbol>
+  </svg>
+  <header>
+    <a class="back" href="#today">
+      <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>每日记录
+    </a>
+    <a class="zone" id="nav" href="#records"><svg><use href="#history"/></svg><span>历史记录</span></a>
+  </header>
+  <main>
+    <section id="gate" class="card" hidden>
+      <h1>无法读取本机记录</h1>
+      <p id="gateMessage" role="alert">请允许浏览器使用本地存储，再重试。</p>
+      <button type="button" id="retry" class="quiet">重试</button>
+    </section>
+    <noscript>请在浏览器中开启 JavaScript 后打开此页。</noscript>
+    <div id="app" hidden>
+      <div class="heading">
+        <h1 id="title">晨起体重</h1>
+        <time id="dateText"></time>
+      </div>
+      <section id="done" class="card entry" hidden aria-live="polite">
+        <div class="success"><svg><use href="#check"/></svg></div>
+        <h2>今天已记录</h2>
+        <strong id="savedWeight"></strong>
+        <p id="savedTime"></p>
+        <button class="quiet" id="correct" type="button">修改体重</button>
+      </section>
+      <div id="tools" hidden>
+        <button type="button" id="addPast">＋ 补录体重</button>
+        <button type="button" id="download">导出 CSV</button>
+        <button type="button" id="restore">导入 CSV</button>
+        <input type="file" id="file" accept=".csv,text/csv" hidden>
+      </div>
+      <div class="grid">
+        <section class="card entry" id="recordCard">
+          <form id="entryForm" novalidate>
+            <div class="split">
+              <h2><svg><use href="#scale"/></svg><label id="inputLabel" for="value">今日体重</label></h2>
+              <div id="units" class="segments" role="group" aria-label="体重单位">
+                <button type="button" data-unit="kg" aria-pressed="true">公斤</button>
+                <button type="button" data-unit="斤" aria-pressed="false">斤</button>
+              </div>
+            </div>
+            <div class="reading">
+              <button class="adjust" type="button" id="minus" aria-label="减少 0.1"><svg><path d="M4 12h16"/></svg></button>
+              <div class="number"><input id="value" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" maxlength="8" placeholder="输入体重"><span class="unit">kg</span></div>
+              <button class="adjust" type="button" id="plus" aria-label="增加 0.1"><svg><path d="M4 12h16M12 4v16"/></svg></button>
+            </div>
+            <div class="ruler" aria-hidden="true"></div>
+            <div class="hint" id="hint">
+              <span id="prompt">轻触数字输入体重</span>
+              <button type="button" id="reuse" hidden></button>
+            </div>
+            <div class="time-row">
+              <label for="measured"><svg><use href="#calendar"/></svg>测量时间</label>
+              <button type="button" id="resetTime" hidden>现在</button>
+              <div class="picker">
+                <span id="timeText"></span><svg><use href="#back"/></svg>
+                <input id="measured" type="datetime-local" aria-label="测量时间（北京时间）">
+              </div>
+            </div>
+            <p class="error" id="formError" role="alert" hidden></p>
+            <button class="primary" type="submit" id="save"><svg><use href="#check"/></svg><span>保存</span></button>
+          </form>
+        </section>
+        <section class="card trend">
+          <div class="split">
+            <h2><svg><use href="#trend"/></svg>体重趋势</h2>
+            <div id="ranges" class="segments" role="group" aria-label="趋势范围">
+              <button data-days="7" aria-pressed="true">7天</button>
+              <button data-days="30" aria-pressed="false">30天</button>
+              <button data-days="90" aria-pressed="false">90天</button>
+            </div>
+          </div>
+          <div id="noTrend" class="blank">
+            <svg viewBox="0 0 88 56" aria-hidden="true"><rect x="17" y="4" width="54" height="46" rx="10"/><path d="M27 40V29m11 11V17m11 23V26m11 14V12"/></svg>
+            <p id="blankMessage"></p>
+          </div>
+          <div id="chart" hidden>
+            <div class="summary"><strong id="last"></strong><span id="delta"></span></div>
+            <div id="plot"></div>
+            <div class="caption" id="caption"></div>
+          </div>
+        </section>
+        <section id="historyCard" class="card" hidden>
+          <div class="split"><h2><svg><use href="#history"/></svg>测量记录</h2><span class="count" id="count"></span></div>
+          <ul id="entries"></ul>
+          <button type="button" class="quiet" id="more">查看更多</button>
+        </section>
+      </div>
+      <p class="local-note">记录只存在此浏览器。<br>换手机或清理数据前，请先导出。</p>
+    </div>
+  </main>
+  <dialog id="editor" aria-labelledby="editorTitle">
+    <form id="editForm" novalidate>
+      <div class="split"><h2 id="editorTitle">修改记录</h2><button type="button" class="icon" id="cancel" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+      <div id="fields">
+        <label for="editValue">体重（<span class="unit">kg</span>）</label>
+        <input id="editValue" type="text" inputmode="decimal" maxlength="8" autocomplete="off">
+        <label for="editTime">测量时间（北京时间）</label>
+        <input type="datetime-local" id="editTime">
+      </div>
+      <p id="confirmText" hidden></p>
+      <p class="error" id="editError" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" id="remove">删除记录</button>
+        <button type="submit" class="primary" id="apply">保存修改</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
