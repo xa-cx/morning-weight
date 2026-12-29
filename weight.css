@@ -215,6 +215,15 @@ body:not(.quick) .grid:has(#recordCard[hidden]) #plot { max-width: 530px; width:
   text-wrap: balance;
 }
 .quick .local-note { max-width: 21em; }
+#cloudState { color: #b5cadb; font-size: 15px; font-weight: 550; }
+#cloudState[data-status="ok"] { color: var(--mint); }
+#cloudState[data-status="error"] { color: #ffd08b; }
+#cloudHint { margin-top: 5px; }
+#trySync { font-size: 15px; min-height: 44px; color: var(--mint); }
+#pair { padding-top: 25px; }
+#pairNote { font-size: 14px; color: var(--muted); }
+#enable { margin-top: 22px; }
+#skip { margin-top: 5px; color: var(--muted); }
 #nav svg { height: 18px; width: 18px; }
 .quick .number input { min-height: 72px; }
 .quick .number:focus-within { box-shadow: none; }

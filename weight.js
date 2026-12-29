@@ -197,10 +197,13 @@ function ordered(rows) {
   return rows.sort((a, b) => b.at.localeCompare(a.at));
 }
 
-function readRecords() {
+function readLog() {
   const saved = localStorage.getItem(STORE);
-  if (saved === null) return [];
-  const rows = JSON.parse(saved);
+  if (saved === null) return { rows: [] };
+  const value = JSON.parse(saved);
+  const log = Array.isArray(value) ? {rows: value} : value;
+  const {rows, cloud} = log;
+  if (cloud && (!/^[a-f0-9]{64}$/.test(cloud.key) || !Array.isArray(cloud.queue))) throw new Error();
   const seen = new Set();
   if (!Array.isArray(rows)) throw new Error();
   for (const row of rows) {
@@ -208,14 +211,35 @@ function readRecords() {
         seen.has(row.at.slice(0, 10))) throw new Error();
     seen.add(row.at.slice(0, 10));
   }
-  return ordered(rows);
+  log.rows = ordered(rows);
+  return log;
+}
+
+function readRecords() { return readLog().rows; }
+
+function storeLog(log) {
+  const serialized = JSON.stringify(log.cloud ? log : log.rows);
+  localStorage.setItem(STORE, serialized);
+  if (localStorage.getItem(STORE) !== serialized) throw new Error();
 }
 
 function writeRecords(rows) {
-  const serialized = JSON.stringify(ordered(rows));
-  localStorage.setItem(STORE, serialized);
-  if (localStorage.getItem(STORE) !== serialized) throw new Error();
-  records = rows;
+  const log = readLog();
+  if (log.cloud) {
+    // Queue and records commit together. A closed tab cannot lose an unsent change.
+    const previous = new Map(log.rows.map(r => [r.at.slice(0, 10), r]));
+    for (const row of rows) {
+      const day = row.at.slice(0, 10);
+      const old = previous.get(day);
+      if (row.grams !== old?.grams || row.at !== old?.at) log.cloud.queue.push(eventFor(row));
+      previous.delete(day);
+    }
+    for (const old of previous.values()) log.cloud.queue.push(eventFor({at: old.at, grams: null}));
+  }
+  log.rows = ordered(rows);
+  storeLog(log);
+  records = log.rows;
+  if (log.cloud) flush();
 }
 
 function todaysEntry() {
@@ -306,7 +330,7 @@ function save(previous, replacement) {
 function validate(value, at, errorId) {
   const grams = parseWeight(value);
   if (!grams) message(errorId, unit === "kg" ? "请输入 1 至 500 公斤，最多三位小数" : "请输入 2 至 1000 斤，精确到 1 克");
-  else if (at !== null && (!at || at.slice(0, 16) > iso(nowMs()))) message(errorId, "请选择不晚于现在的测量时间");
+  else if (at !== null && (!at || at.slice(0, 4) < "1970" || at.slice(0, 16) > iso(nowMs()))) message(errorId, "请选择从 1970 年至现在的测量时间");
   else return grams;
   return null;
 }
@@ -401,7 +425,7 @@ byId("file").onchange = async event => {
       const [day, time, kg] = fields;
       const at = day + "T" + time;
       const grams = Math.round(Number(kg) * 1000);
-      if (fields.length !== 3 || !validStamp(at) || Date.parse(at + "Z") > nowMs() ||
+      if (fields.length !== 3 || !validStamp(at) || day.slice(0, 4) < "1970" || Date.parse(at + "Z") > nowMs() ||
           !/^\d{1,3}(\.\d{1,3})?$/.test(kg) || grams < 1000 || grams > 500000) throw new Error();
       if (!seen.has(day)) {
         rows.push({at, grams});
@@ -451,4 +475,140 @@ setInterval(() => {
   if (loadedDay !== today()) load();
   else tick();
 }, 15000);
+// The browser can submit encrypted events and check receipts. It cannot download the mailbox.
+const endpoint = "https://diwilvwqnbyadwzhabdv.supabase.co/rest/v1/rpc/mw_send";
+const publicApiKey = "sb_publishable_t7n4NIx1l5EPjErud4umLg__Urx6R6G";
+const publicEncryptionKey = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAv6XZO/h+tZoRLF9YAGaq57+abHej8YR5WwDwhHkTOlGPcL5vZ3NuvSEpFS+YezFzEWxjAiI+DbWbQEC5CzONR+xMmqsRVvDd6iYAceFNk+nle5INsgsFdXmNd5OoO/dTZR4Nzs7gAhYXTP25d5pNxzEpBbLeIlLq0Om1P/c2DushkketWkgeRZqSlFvC+rzeoFG5kZ7i/wf9itf9PLJlxc3IFzFSc9WraPjyTCRPhvQbswhdROmtFwhjb+8wq/pkMas2DdqRAnWoeGbO+BO3GLK1ti/4jeg9VAV6tOJjlA7ZDJriyrzN5X8zCEu53Y4Z5FJ5mYUEsgJTnikJj48c5xlKyW62R+Wg2C0YyqjoPMiB1d/Ryms55zpvn7cCRnvaiYqM5XN6r9VaM91uCawqWx9YPe9gk2Yq+QFPsZsNnxljB6YQ4xCm60z3mDUVNnGdJrxGm9bHt3CM+swrkfnn9oofEAkSepqOUas7+H1WGCzkX9bwR6PY0yRsL/q6/YARAgMBAAE=";
+const pendingKey = "morning-weight-pairing";
+let invite = location.hash.startsWith("#bind=") ? location.hash.slice(6) : "";
+if (invite) history.replaceState(null, "", location.pathname);
+let encryptKey, sending = false, nextTry = 0;
+
+function randomHex(size) {
+  return Array.from(crypto.getRandomValues(new Uint8Array(size)), b => b.toString(16).padStart(2,"0")).join("");
+}
+function eventFor(row) {
+  return {i:randomHex(16), at:row.at, grams:row.grams};
+}
+async function seal(item) {
+  if (!encryptKey) {
+    const bytes = Uint8Array.from(atob(publicEncryptionKey), c => c.charCodeAt(0));
+    encryptKey = await crypto.subtle.importKey("spki", bytes, {name:"RSA-OAEP", hash:"SHA-256"}, false, ["encrypt"]);
+  }
+  const plain = new TextEncoder().encode(JSON.stringify(item));
+  const box = await crypto.subtle.encrypt({name:"RSA-OAEP"}, encryptKey, plain);
+  return {i:item.i, b:btoa(String.fromCharCode(...new Uint8Array(box)))};
+}
+async function submit(key, items, invitation = null) {
+  const envelopes = await Promise.all(items.map(seal));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 16000);
+  try {
+    const res = await fetch(endpoint, {
+      method:"POST", cache:"no-store", signal:controller.signal, credentials:"omit",
+      referrerPolicy:"no-referrer", redirect:"error", keepalive:true,
+      headers:{"Content-Type":"application/json", apikey:publicApiKey},
+      body:JSON.stringify({device_key:key, envelopes, invitation})
+    });
+    if (!res.ok) throw Object.assign(new Error("sync"), {denied:[401,403].includes(res.status)});
+    const receipt = await res.json();
+    if (!Number.isSafeInteger(receipt.seq) || !Number.isSafeInteger(receipt.ack)) throw new Error("receipt");
+    return receipt;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function statusLine(label, hint, status="", retry=false) {
+  byId("cloudState").textContent = label;
+  byId("cloudState").dataset.status = status;
+  byId("cloudHint").textContent = hint;
+  byId("trySync").hidden = !retry;
+}
+function showReceipt(c) {
+  if (!c) return statusLine("仅保存在本机", "使用私人绑定码可开启自动上传");
+  if (c.queue.length) return statusLine("已保存本机 · 正在上传", "待上传 " + c.queue.length + " 条变更");
+  if (!c.seq) return statusLine("已绑定 · 自动同步已开启", "记录会加密上传到你的健康看板", "ok");
+  if (c.ack < c.seq) return statusLine("已上传云端 · 等待同步", "服务器每分钟检查一次，稍后可刷新看板");
+  statusLine("已同步到健康看板", "手机保留本机记录，换机前请导出备份", "ok");
+}
+async function flush() {
+  if (sending || byId("app").hidden || byId("pair").open) return;
+  sending = true;
+  try {
+    while (true) {
+      const {cloud} = readLog();
+      showReceipt(cloud);
+      if (!cloud || (!cloud.queue.length && cloud.ack >= cloud.seq)) break;
+      const items = cloud.queue.slice(0, 24);
+      const receipt = await submit(cloud.key, items);
+      // Reread the queue: another save may have occurred during the request.
+      const log = readLog();
+      if (log.cloud?.key !== cloud.key) break;
+      const sent = new Set(items.map(i => i.i));
+      log.cloud.queue = log.cloud.queue.filter(e => !sent.has(e.i));
+      log.cloud.seq = Math.max(log.cloud.seq, receipt.seq);
+      log.cloud.ack = Math.max(log.cloud.ack, receipt.ack);
+      storeLog(log);
+      showReceipt(log.cloud);
+      nextTry = Date.now() + 15000;
+      if (!log.cloud.queue.length) break;
+    }
+  } catch (error) {
+    nextTry = Date.now() + (error.denied ? 300000 : 30000);
+    const pending = readLog().cloud?.queue.length;
+    statusLine(error.denied ? "绑定已失效，请重新绑定" :
+      pending ? "已存本机 · 等待上传" : "已上传 · 暂未收到同步回执",
+      error.denied ? "请使用新的私人二维码" : "请保持网络连接，页面会自动重试", "error", true);
+  } finally {
+    sending = false;
+  }
+}
+
+function startPairing() {
+  if (!invite || byId("app").hidden) return;
+  const n = records.length;
+  byId("pairNote").textContent = (n ? "同时上传本机已有的 " + n + " 条记录。" : "") +
+    "仅绑定当前浏览器。请使用常用浏览器，避开无痕模式。";
+  byId("pair").showModal();
+}
+byId("enable").onclick = async () => {
+  byId("enable").disabled = byId("skip").disabled = true;
+  message("pairError");
+  try {
+    if (!crypto.subtle || !/^[a-f0-9]{64}$/.test(invite)) throw new Error("invalid");
+    const key = localStorage.getItem(pendingKey) || randomHex(32);
+    localStorage.setItem(pendingKey, key);
+    const receipt = await submit(key, [], invite);
+    const log = readLog();
+    const events = log.cloud?.queue || [];
+    log.cloud = {key, ...receipt, queue:events.concat(log.rows.map(eventFor))};
+    storeLog(log);
+    localStorage.removeItem(pendingKey);
+    invite = "";
+    byId("pair").close();
+    toast("绑定成功，已开启自动同步");
+    flush();
+  } catch (error) {
+    message("pairError", error.denied ? "绑定码已使用或过期，请申请新的绑定码。" :
+      "暂时无法绑定。请检查网络和浏览器存储权限，再点一次绑定。");
+  } finally {
+    byId("enable").disabled = byId("skip").disabled = false;
+  }
+};
+byId("skip").onclick = () => byId("pair").close();
+byId("pair").onclose = () => { invite = ""; flush(); };
+byId("trySync").onclick = flush;
+window.addEventListener("online", flush);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) flush(); });
+window.addEventListener("storage", e => {
+  if (e.key === STORE && !sending && !byId("app").hidden) showReceipt(readLog().cloud);
+});
+setInterval(() => {
+  if (!document.hidden && Date.now() >= nextTry && !byId("app").hidden) {
+    const c = readLog().cloud;
+    if (c && (c.queue.length || c.seq > c.ack)) flush();
+  }
+}, 5000);
 navigate();
+startPairing();
+flush();

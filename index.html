@@ -5,11 +5,13 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0b121d">
   <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://diwilvwqnbyadwzhabdv.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>晨起体重</title>
   <link rel="icon" href="scale.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="touch.png">
-  <link rel="stylesheet" href="weight.css">
-  <script src="weight.js" defer></script>
+  <link rel="stylesheet" href="weight.css?v=2">
+  <script src="weight.js?v=2" defer></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="defs" aria-hidden="true">
@@ -111,9 +113,21 @@
           <button type="button" class="quiet" id="more">查看更多</button>
         </section>
       </div>
-      <p class="local-note">记录只存在此浏览器。<br>换手机或清理数据前，请先导出。</p>
+      <div id="cloudBar" class="local-note">
+        <p id="cloudState" role="status">仅保存在本机</p>
+        <button type="button" id="trySync" hidden>立即重试</button>
+        <p id="cloudHint">使用私人绑定码可开启自动上传</p>
+      </div>
     </div>
   </main>
+  <dialog id="pair" aria-labelledby="pairTitle">
+    <h2 id="pairTitle">绑定这台手机</h2>
+    <p>绑定后，保存体重时会自动加密上传。修改和删除也会同步到你的健康看板。</p>
+    <p id="pairNote"></p>
+    <p id="pairError" class="error" role="alert" hidden></p>
+    <button type="button" id="enable" class="primary">绑定并开启同步</button>
+    <button type="button" id="skip" class="quiet">仅保存在本机</button>
+  </dialog>
   <dialog id="editor" aria-labelledby="editorTitle">
     <form id="editForm" novalidate>
       <div class="split"><h2 id="editorTitle">修改记录</h2><button type="button" class="icon" id="cancel" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
